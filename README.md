@@ -1,14 +1,3 @@
-Para adicionar essa funcionalidade, precisamos mudar a lógica do script. Em vez de rodar o loop imediatamente, ele deve:
-
-Esperar até que o jogador tenha um personagem e uma câmera definidos (ou seja, esteja na partida).
-Mostrar a tela preta (um Frame preto cobrindo tudo).
-Verificar o Nível periodicamente.
-Parar se o nível for 15 ou mais.
-
-Aqui está o código atualizado com essas funções. Copie e substitua o conteúdo do seu executor por este:
-
-lua
-Copiar
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
