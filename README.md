@@ -8,33 +8,34 @@ local cam = workspace.CurrentCamera
 -- CONFIGURAÇÕES GERAIS
 -- ==========================================
 local TARGET_LEVEL = 15 -- Nível para parar
-local START_TIME = tick() -- Tempo inicial para calcular duração
+local START_TIME = tick() -- Tempo inicial
 
 -- ==========================================
--- TELA PRETA / LOADING SCREEN BONITA
+-- TELA PRETA / LOADING SCREEN (CORRIGIDA)
 -- ==========================================
 local loadingGui = Instance.new("ScreenGui")
 loadingGui.Name = "LoadingScreen"
 loadingGui.ResetOnSpawn = false
 loadingGui.Parent = player:WaitForChild("PlayerGui")
 
-local mainFrame = Instance.new("Frame")
-mainFrame.Name = "MainFrame"
-mainFrame.Size = UDim2.new(0, 400, 0, 300)
-mainFrame.Position = UDim2.new(0.5, -200, 0.5, -150)
-mainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-mainFrame.BorderSizePixel = 0
-mainFrame.CornerRadius = UDim.new(0, 10)
-mainFrame.BackgroundTransparency = 0.1
-mainFrame.Parent = loadingGui
-
--- Fundo preto total atrás da GUI
+-- Fundo preto total (Overlay)
 local blackOverlay = Instance.new("Frame")
 blackOverlay.Name = "BlackOverlay"
 blackOverlay.Size = UDim2.new(1, 0, 1, 0)
 blackOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
 blackOverlay.BorderSizePixel = 0
+blackOverlay.BackgroundTransparency = 0.8 -- Levemente transparente para ver o jogo atrás
 blackOverlay.Parent = loadingGui
+
+-- Painel Principal (Sem CornerRadius para evitar erro)
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
+mainFrame.Size = UDim2.new(0, 400, 0, 300)
+mainFrame.Position = UDim2.new(0.5, -200, 0.5, -150)
+mainFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 30) -- Cinza escuro moderno
+mainFrame.BorderSizePixel = 0
+mainFrame.BackgroundTransparency = 0.1
+mainFrame.Parent = loadingGui
 
 -- Título
 local title = Instance.new("TextLabel")
@@ -257,9 +258,6 @@ task.spawn(function()
         end
         
         -- Obtém o nível atual do jogador
-        -- Nota: Isso depende de como o jogo armazena o nível. 
-        -- Aqui assumimos que o nível está no PlayerGui ou em um atributo.
-        -- Se não encontrar, usa 0.
         local levelObj = player:FindFirstChild("leaderstats") and player.leaderstats:FindFirstChild("Level")
         if levelObj then
             currentLevel = levelObj.Value
@@ -400,12 +398,8 @@ task.spawn(function()
 
         -- JUMP
         if jumpOn() and Jump then
-            -- Alternar estado do jump
-            -- Nota: O original usava jumpState = not jumpState, mas isso pode causar pulos duplos.
-            -- Aqui vamos manter a lógica original de alternância.
-            local jumpState = not (jumpOn() and true or false) -- Simplificação
             pcall(function()
-                Jump:InvokeServer(true) -- Força o pulo
+                Jump:InvokeServer(true)
             end)
         end
 
@@ -428,7 +422,7 @@ startBtn.MouseButton1Click:Connect(function()
 end)
 
 -- Evento do Botão Fechar
-closeBtn.MouseButton1Click:Control(function()
+closeBtn.MouseButton1Click:Connect(function()
     loadingGui.Enabled = false
     print("[BOT] GUI fechada.")
 end)
