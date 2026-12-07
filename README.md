@@ -1,4 +1,3 @@
--- Volleyball Legends — base de level para ZeroFarm (só print, sem UI)
 local Players = game:GetService("Players")
 local RS      = game:GetService("ReplicatedStorage")
 local player  = Players.LocalPlayer
