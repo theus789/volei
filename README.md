@@ -1,53 +1,32 @@
 local Players = game:GetService("Players")
-local RS      = game:GetService("ReplicatedStorage")
-local player  = Players.LocalPlayer
+local RS = game:GetService("ReplicatedStorage")
+local player = Players.LocalPlayer
 
--- ======================== CONFIG ========================
-local LOOP_DELAY = 0.25   -- s entre ciclos
-local JITTER     = 0.10   -- variação aleatória
-local HEARTBEAT  = 100    -- print a cada N ciclos
-local MAX_ERRORS = 20     -- erros seguidos antes de parar
-local HITBOX_TTL = 3      -- s: recria a hitbox
+local LOOP_DELAY = 0.25
+local JITTER = 0.10
+local HEARTBEAT = 100
+local MAX_ERRORS = 20
+local HITBOX_TTL = 3
 
-local ARGS_HITBOX   = {}  -- ex.: { {Key = "abc123"} }
-local ARGS_INTERACT = {}  -- ex.: { {Key = "abc123"} }
+local ARGS_HITBOX = {}
+local ARGS_INTERACT = {}
 
-local AUTO_DISCOVER = true   -- liga Discover sozinho ao iniciar (ZeroFarm: sem clique)
-local AUTO_LEVEL    = false  -- liga o loop de level sozinho
--- ========================================================
+local function log(m) print("[VL] " .. tostring(m)) end
 
-local function log(m)
-	print("[VL] " .. tostring(m))
-end
-
--- ===================== anti-duplicação =====================
 local genv = (getgenv and getgenv()) or _G
-local prev = genv.VOLLEY
-if type(prev) == "table" and type(prev.stop) == "function" then
-	pcall(prev.stop)
-end
+genv.VOLLEY_STOP = false
 
-local VOLLEY = { running = false, discovering = false, stop = nil }
-genv.VOLLEY = VOLLEY
-
--- ======================= remotes =========================
 local function getRF(name)
 	local ok, rf = pcall(function()
 		return RS.Packages._Index["sleitnick_knit@1.7.0"].knit.Services.BallService.RF[name]
 	end)
-	if ok and rf then
-		return rf
-	end
+	if ok and rf then return rf end
 
 	local ok2, found = pcall(function()
 		local pk = RS:FindFirstChild("Packages")
-		if not pk then
-			return nil
-		end
+		if not pk then return nil end
 		local index = pk:FindFirstChild("_Index")
-		if not index then
-			return nil
-		end
+		if not index then return nil end
 		for _, folder in ipairs(index:GetChildren()) do
 			if folder.Name:find("knit") then
 				local knit = folder:FindFirstChild("knit")
@@ -55,49 +34,34 @@ local function getRF(name)
 				local ball = services and services:FindFirstChild("BallService")
 				local rfFolder = ball and ball:FindFirstChild("RF")
 				local inst = rfFolder and rfFolder:FindFirstChild(name)
-				if inst then
-					return inst
-				end
+				if inst then return inst end
 			end
 		end
 		return nil
 	end)
-	if ok2 and found then
-		return found
-	end
+	if ok2 and found then return found end
 	return nil
 end
 
--- retorna (ok, erro). NUNCA lança exceção para fora.
 local function fire(rf, args)
-	if not rf then
-		return false, "remote nulo"
-	end
+	if not rf then return false, "remote nulo" end
 	if rf:IsA("RemoteFunction") then
 		local ok, res = pcall(rf.InvokeServer, rf, table.unpack(args or {}))
-		if not ok then
-			return false, res
-		end
-		return true, res
+		return ok, res
 	end
 	if rf:IsA("RemoteEvent") then
 		local ok, err = pcall(rf.FireServer, rf, table.unpack(args or {}))
-		if not ok then
-			return false, err
-		end
-		return true, nil
+		return ok, err
 	end
 	return false, "nao e remote"
 end
 
 local CreateHitbox = getRF("CreateHitbox")
-local Interact     = getRF("Interact")
-
+local Interact = getRF("Interact")
 log(("CreateHitbox=%s Interact=%s"):format(
 	CreateHitbox and CreateHitbox.ClassName or "MISSING",
 	Interact and Interact.ClassName or "MISSING"))
 
--- ======================= anti-idle ========================
 pcall(function()
 	local vu = game:GetService("VirtualUser")
 	player.Idled:Connect(function()
@@ -106,18 +70,53 @@ pcall(function()
 	end)
 end)
 
--- ==================== modo Discover ======================
-local function ser(v, depth)
-	depth = depth or 0
-	if depth > 2 then
-		return "..."
+local function ready()
+	local c = player.Character
+	if not c then return false end
+	local hum = c:FindFirstChildOfClass("Humanoid")
+	local hrp = c:FindFirstChild("HumanoidRootPart")
+	return hum and hrp and hum.Health > 0
+end
+
+task.spawn(function()
+	if not CreateHitbox and not Interact then
+		log("nenhum remote encontrado")
+		return
 	end
-	if type(v) == "table" then
-		local out, n = {}, 0
-		for k, val in pairs(v) do
-			n = n + 1
-			if n > 10 then
-				out[#out + 1] = "..."
-				break
+	if #ARGS_HITBOX == 0 and #ARGS_INTERACT == 0 then
+		log("ARGS vazios — preencha com { {Key = \"...\"} }")
+		return
+	end
+	local cycle, errs, streak, lastBox = 0, 0, 0, 0
+	while not genv.VOLLEY_STOP do
+		if ready() then
+			local ok, err = pcall(function()
+				if os.clock() - lastBox > HITBOX_TTL then
+					fire(CreateHitbox, ARGS_HITBOX)
+					lastBox = os.clock()
+				end
+				fire(Interact, ARGS_INTERACT)
+			end)
+			cycle = cycle + 1
+			if ok then
+				streak = 0
+				if cycle % HEARTBEAT == 0 then
+					log(("ciclos=%d erros=%d"):format(cycle, errs))
+				end
+			else
+				errs = errs + 1
+				streak = streak + 1
+				if streak <= 3 then log("erro: " .. tostring(err)) end
+				if streak >= MAX_ERRORS then
+					log("muitos erros seguidos — parando")
+					break
+				end
 			end
-			out[#out + 1] = to
+		else
+			task.wait(1)
+		end
+		task.wait(LOOP_DELAY + math.random() * JITTER)
+	end
+end)
+
+print("[VL] fim do arquivo — se esta linha apareceu, o script carregou inteiro")
