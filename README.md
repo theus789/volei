@@ -1,56 +1,45 @@
 local Players = game:GetService("Players")
 local RS      = game:GetService("ReplicatedStorage")
-
-local player = Players.LocalPlayer
+local player  = Players.LocalPlayer
 
 -- ======================== CONFIG ========================
-local DISCOVER = true          -- troque para false depois de capturar os args
+local LOOP_DELAY = 0.25   -- s entre ciclos
+local JITTER     = 0.10   -- variação aleatória
+local HEARTBEAT  = 100    -- print a cada N ciclos
+local MAX_ERRORS = 20     -- erros seguidos antes de parar
+local HITBOX_TTL = 3      -- s: recria a hitbox
 
-local LOOP_DELAY = 0.25        -- s entre ciclos
-local JITTER     = 0.10        -- variação aleatória (quebra cadência fixa)
-local HEARTBEAT  = 100         -- print a cada N ciclos
-local MAX_ERRORS = 20          -- erros seguidos antes de parar
-local HITBOX_TTL = 3           -- s: recria a hitbox depois disso
+local ARGS_HITBOX   = {}  -- ex.: { {Key = "abc123"} }
+local ARGS_INTERACT = {}  -- ex.: { {Key = "abc123"} }
 
--- preencha com o que o probe imprimir. Exemplo de formato:
--- local ARGS_HITBOX   = { {Key = "abc123"} }
--- local ARGS_INTERACT = { {Key = "abc123"} }
-local ARGS_HITBOX   = {}
-local ARGS_INTERACT = {}
+local AUTO_DISCOVER = true   -- liga Discover sozinho ao iniciar (ZeroFarm: sem clique)
+local AUTO_LEVEL    = false  -- liga o loop de level sozinho
 -- ========================================================
 
-local function log(msg)
-	print("[VL] " .. tostring(msg))
+local function log(m)
+	print("[VL] " .. tostring(m))
 end
 
--- guardas: sem args no modo loop não há o que executar
-if not DISCOVER and #ARGS_HITBOX == 0 and #ARGS_INTERACT == 0 then
-	log("ARGS vazios — rode primeiro com DISCOVER = true para capturar")
-	return
+-- ===================== anti-duplicação =====================
+local genv = (getgenv and getgenv()) or _G
+local prev = genv.VOLLEY
+if type(prev) == "table" and type(prev.stop) == "function" then
+	pcall(prev.stop)
 end
 
--- não roda duas vezes na mesma tab
-if getgenv and getgenv().VL_LEVEL_RUNNING then
-	log("já está rodando nesta tab — abortado")
-	return
-end
-if getgenv then
-	getgenv().VL_LEVEL_RUNNING = true
-	getgenv().VL_STOP = false
-end
+local VOLLEY = { running = false, discovering = false, stop = nil }
+genv.VOLLEY = VOLLEY
 
--- ================== acesso aos remotes ==================
-local function getRF(name: string): Instance?
-	-- caminho direto (rápido)
-	local ok, rf = pcall(function(): Instance?
+-- ======================= remotes =========================
+local function getRF(name)
+	local ok, rf = pcall(function()
 		return RS.Packages._Index["sleitnick_knit@1.7.0"].knit.Services.BallService.RF[name]
 	end)
 	if ok and rf then
 		return rf
 	end
 
-	-- varredura: sobrevive a mudança de versão do Knit
-	local ok2, rf2 = pcall(function(): Instance?
+	local ok2, found = pcall(function()
 		local pk = RS:FindFirstChild("Packages")
 		if not pk then
 			return nil
@@ -65,60 +54,70 @@ local function getRF(name: string): Instance?
 				local services = knit and knit:FindFirstChild("Services")
 				local ball = services and services:FindFirstChild("BallService")
 				local rfFolder = ball and ball:FindFirstChild("RF")
-				local found = rfFolder and rfFolder:FindFirstChild(name)
-				if found then
-					return found
+				local inst = rfFolder and rfFolder:FindFirstChild(name)
+				if inst then
+					return inst
 				end
 			end
 		end
-		return nil -- caminho final explícito: silencia o aviso do Luau
+		return nil
 	end)
-	if ok2 and rf2 then
-		return rf2
+	if ok2 and found then
+		return found
 	end
 	return nil
 end
 
--- RemoteEvent -> FireServer | RemoteFunction -> InvokeServer
--- retorna (resultado, erro): nunca lança exceção para fora
-local function fire(rf: Instance?, ...: any): (any, any)
+-- retorna (ok, erro). NUNCA lança exceção para fora.
+local function fire(rf, args)
 	if not rf then
-		return nil, "remote não encontrado"
+		return false, "remote nulo"
 	end
-	if not rf:IsA("RemoteEvent") and not rf:IsA("RemoteFunction") then
-		return nil, "não é remote"
-	end
-
 	if rf:IsA("RemoteFunction") then
-		local ok, res = pcall(function()
-			return rf:InvokeServer(...)
-		end)
+		local ok, res = pcall(rf.InvokeServer, rf, table.unpack(args or {}))
 		if not ok then
-			return nil, res
+			return false, res
 		end
-		return res, nil
+		return true, res
 	end
-
-	local ok, err = pcall(function()
-		rf:FireServer(...)
-	end)
-	if not ok then
-		return nil, err
+	if rf:IsA("RemoteEvent") then
+		local ok, err = pcall(rf.FireServer, rf, table.unpack(args or {}))
+		if not ok then
+			return false, err
+		end
+		return true, nil
 	end
-	return nil, nil -- retorno explícito: silencia o aviso do Luau
+	return false, "nao e remote"
 end
 
 local CreateHitbox = getRF("CreateHitbox")
 local Interact     = getRF("Interact")
 
-log(("[INIT] CreateHitbox=%s Interact=%s"):format(
+log(("CreateHitbox=%s Interact=%s"):format(
 	CreateHitbox and CreateHitbox.ClassName or "MISSING",
 	Interact and Interact.ClassName or "MISSING"))
 
-if not CreateHitbox and not Interact then
-	log("nenhum remote encontrado — abortando")
-	if getgenv then
-		getgenv().VL_LEVEL_RUNNING = false
+-- ======================= anti-idle ========================
+pcall(function()
+	local vu = game:GetService("VirtualUser")
+	player.Idled:Connect(function()
+		vu:CaptureController()
+		vu:ClickButton2(Vector2.new())
+	end)
+end)
+
+-- ==================== modo Discover ======================
+local function ser(v, depth)
+	depth = depth or 0
+	if depth > 2 then
+		return "..."
 	end
-	return
-end
+	if type(v) == "table" then
+		local out, n = {}, 0
+		for k, val in pairs(v) do
+			n = n + 1
+			if n > 10 then
+				out[#out + 1] = "..."
+				break
+			end
+			out[#out + 1] = to
